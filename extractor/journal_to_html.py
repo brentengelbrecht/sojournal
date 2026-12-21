@@ -64,10 +64,11 @@ class Run:
     underline: bool = False
     strike: bool = False
     href: str | None = None
+    color: str | None = None
 
     @property
     def key(self):
-        return (self.bold, self.italic, self.underline, self.strike, self.href)
+        return (self.bold, self.italic, self.underline, self.strike, self.href, self.color)
 
 
 @dataclass
@@ -83,11 +84,12 @@ class Para:
 
 class _St:
     __slots__ = ("bold", "italic", "ul", "strike", "uc", "skip", "capture",
-                 "capture_owner", "first", "ignorable", "is_field")
+                 "capture_owner", "first", "ignorable", "is_field", "color")
 
     def __init__(self):
         self.bold = self.italic = self.ul = self.strike = False
         self.uc = 1
+        self.color = None
         self.skip = False
         self.capture = None
         self.capture_owner = False
@@ -98,7 +100,7 @@ class _St:
     def clone(self):
         n = _St()
         n.bold, n.italic, n.ul, n.strike = self.bold, self.italic, self.ul, self.strike
-        n.uc, n.skip, n.capture = self.uc, self.skip, self.capture
+        n.uc, n.skip, n.capture, n.color = self.uc, self.skip, self.capture, self.color
         return n
 
 
@@ -159,6 +161,24 @@ class RtfParser:
                 if lid and ls:
                     self.list_levels[int(ls.group(1))] = by_listid.get(lid.group(1), [])
 
+    def _prescan_colors(self, s: str) -> None:
+        """Index -> (r, g, b) from the \\colortbl header (index 0 is 'auto')."""
+        self.colors: dict[int, tuple[int, int, int]] = {}
+        m = re.search(r"\{\\colortbl([^}]*)\}", s)
+        if not m:
+            return
+        for idx, ent in enumerate(m.group(1).split(";")):
+            c = [re.search(rf"\\{n}(\d+)", ent) for n in ("red", "green", "blue")]
+            if all(c):
+                self.colors[idx] = tuple(min(255, int(x.group(1))) for x in c)
+
+    def _color(self, idx: int | None) -> str | None:
+        """CSS colour for \\cfN, or None for auto / default black / white text."""
+        rgb = self.colors.get(idx) if idx else None
+        if not rgb or rgb in ((0, 0, 0), (255, 255, 255)):
+            return None
+        return "#%02x%02x%02x" % rgb
+
     def list_kind(self, ls: int, ilvl: int) -> tuple[str, str]:
         levels = self.list_levels.get(ls) or []
         nfc = levels[min(ilvl, len(levels) - 1)] if levels else 23
@@ -168,6 +188,7 @@ class RtfParser:
     def parse(self, data: bytes) -> list[Para]:
         s = data.decode("latin-1")
         self._prescan_lists(s)
+        self._prescan_colors(s)
         m = re.search(r"\\ansicpg(\d+)", s[:2000])
         self.codec = f"cp{m.group(1)}" if m else "cp1252"
         self.paras: list[Para] = []
@@ -245,7 +266,7 @@ class RtfParser:
             return
         if self.strip_bidi:
             text = text.translate(BIDI_STRIP)
-        run = Run(text, st.bold, st.italic, st.ul, st.strike, self.field_url)
+        run = Run(text, st.bold, st.italic, st.ul, st.strike, self.field_url, st.color)
         if self.runs and self.runs[-1].key == run.key:
             self.runs[-1].text += text
         else:
@@ -326,8 +347,11 @@ class RtfParser:
             st.ul = False
         elif word == "strike":
             st.strike = on
+        elif word == "cf":
+            st.color = self._color(p)
         elif word == "plain":
             st.bold = st.italic = st.ul = st.strike = False
+            st.color = None
         elif word == "uc":
             st.uc = 1 if p is None else p
         elif word == "u" and p is not None:
@@ -367,6 +391,8 @@ def _trim_url(url: str) -> tuple[str, str]:
 
 
 def _style(t: str, r: Run) -> str:
+    if r.color:
+        t = f'<span class="c" style="--c:{r.color}">{t}</span>'
     if r.bold:
         t = f"<strong>{t}</strong>"
     if r.italic:
@@ -654,6 +680,9 @@ class Builder:
                 extras.append(self.link_card(a["link_preview"], aid, folder, prefix))
                 self.counts["links"] += 1
             elif typ == "drawing":
+                if self.a.drawings == "hide":
+                    self.counts["drawings_hidden"] += 1
+                    continue
                 extras.append(self.drawing_card(a.get("drawing") or {}, aid, folder, prefix))
             elif a.get("media"):
                 m = a["media"]
@@ -939,6 +968,8 @@ color:var(--muted);margin-bottom:10px}
 .entry-body p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .entry-body p.sp{height:1.47em}
 .entry-body ul,.entry-body ol{margin:0;padding-inline-start:1.6em}
+.c{color:var(--c)}
+@media (prefers-color-scheme:dark){.c{color:color-mix(in srgb,var(--c) 65%,#fff)}}
 .prompt{margin:0 0 .6em;color:var(--muted);font-style:italic}
 .place{margin:14px 0 0;font-size:13px;color:var(--muted)}
 .media{display:grid;grid-template-columns:1fr 1fr;gap:3px;margin:2px 0 14px;border-radius:14px;overflow:hidden}
@@ -985,6 +1016,9 @@ def parse_args(argv=None):
                    help="keep full-size originals next to the display copies (photos link to them)")
     p.add_argument("--include-drafts", action="store_true")
     p.add_argument("--include-deleted", action="store_true")
+    p.add_argument("--drawings", choices=["hide", "show"], default="hide",
+                   help="'hide' (default) omits 'drawing' assets: in the reference data they were not drawings "
+                        "(e.g. coloured-text records); 'show' lists each with a link to the raw, undecoded file")
     p.add_argument("--no-locations", action="store_true", help="omit place names taken from photo metadata")
     p.add_argument("--keep-bidi", action="store_true", help="keep invisible bidi control characters")
     p.add_argument("--replace", action="store_true", help="delete an existing, non-empty output dir first")

@@ -60,7 +60,7 @@ site/
 └── export-report.json      counts only
 ```
 
-What it renders: the date, bookmark flag, title, formatted text (bold, italic, underline, strikethrough, lists, links), photo grids (click for the full-size original), music link cards, place names from photos. Plain `http(s)://` text is turned into links. Streak events, deleted entries and drafts are skipped.
+What it renders: the date, bookmark flag, title, formatted text (bold, italic, underline, strikethrough, coloured text, lists, links), photo grids (click for the full-size original), music link cards, place names from photos. Plain `http(s)://` text is turned into links. Streak events, deleted entries and drafts are skipped.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -72,6 +72,7 @@ What it renders: the date, bookmark flag, title, formatted text (bold, italic, u
 | `--max-image-px` | `1600` | Longest edge of displayed photos; `0` keeps full size |
 | `--jpeg-quality` | `85` | Quality of converted photos |
 | `--originals` | `copy` | `none` skips full-size copies (photos then link to the display version) |
+| `--drawings` | `hide` | Journal's "drawing" assets are hidden by default (see Limits); `show` lists each with a link to its raw file |
 | `--no-locations` | off | Leave out place names |
 | `--include-drafts`, `--include-deleted` | off | Include those entries |
 | `--keep-bidi` | off | Keep invisible direction-control characters (stripped by default) |
@@ -85,7 +86,7 @@ It never prompts, so it can run from cron or scripts. Exit codes: `0` ok, `1` fa
 
 ## Limits
 
-- Drawings can't be rendered (format unidentified); the card links to the raw file.
+- Drawings can't be rendered (the format is unidentified). In the reference data none of the five "drawing" assets was a real drawing (one accompanies coloured text; the colour itself is in the entry's text), so they are hidden by default. `--drawings show` lists them with a link to the raw file.
 - Photos can't be placed inside the text (the Journal data has no inline markers); they sit above or below it.
 - Attachment types other than photos, drawings and music links are untested: file-backed ones appear as a video/audio player or download link, the rest are only counted in `export-report.json`.
 - Appearance approximates the Journal app; it is not pixel-identical.
